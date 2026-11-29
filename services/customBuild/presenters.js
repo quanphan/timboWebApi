@@ -15,6 +15,9 @@ function toPublicOption(option, categoryId) {
         description: option.description || null,
         active: option.active,
         imagePath: option.imagePath || '',
+        model3DUrl: option.model3DUrl
+            || (typeof option.attributes?.model3DUrl === 'string' ? option.attributes.model3DUrl : '')
+            || '',
         icon: option.icon || '',
         isDefault: Boolean(option.isDefault),
         defaultForInstrumentTypeIds: Array.isArray(option.defaultForInstrumentTypeIds)

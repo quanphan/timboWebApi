@@ -119,6 +119,16 @@ function readImagePath(value) {
     return path.slice(0, 240);
 }
 
+function readModel3DUrl(value) {
+    if (value === undefined) return { omitted: true };
+    const path = cleanString(value);
+    if (!path) return '';
+    if (!path.startsWith('/uploads/') || path.includes('..') || path.includes('\\') || !/\.glb(\?.*)?$/i.test(path)) {
+        return { error: { field: 'model3DUrl', code: 'INVALID', message: 'model3DUrl must be an uploaded GLB path.' } };
+    }
+    return path.slice(0, 240);
+}
+
 function descriptionFromRoot(value, locale) {
     if (typeof value === 'string') return locale === 'en' ? value : '';
     if (value && typeof value === 'object' && !Array.isArray(value)) {
@@ -179,6 +189,10 @@ function optionFromBody(category, body, existing = {}) {
     if (compatibility.error) errors.push(compatibility.error);
     const imagePath = readImagePath(body.imagePath);
     if (imagePath && imagePath.error) errors.push(imagePath.error);
+    const model3DUrl = readModel3DUrl(
+        body.model3DUrl !== undefined ? body.model3DUrl : body.attributes?.model3DUrl,
+    );
+    if (model3DUrl && model3DUrl.error) errors.push(model3DUrl.error);
     if (errors.length) invalid(errors);
 
     const scopes = readDefaultForInstrumentTypeIds(body.defaultForInstrumentTypeIds);
@@ -197,6 +211,9 @@ function optionFromBody(category, body, existing = {}) {
     }
 
     const resolvedImagePath = imagePath?.omitted ? (existing.imagePath || '') : (imagePath || '');
+    const resolvedModel3DUrl = model3DUrl?.omitted
+        ? (existing.model3DUrl || existing.attributes?.model3DUrl || '')
+        : (model3DUrl || '');
     const resolvedAttributes = applySeriesConstructionAttributes(
         category.id,
         mergeAttributes(existing.attributes, body.attributes),
@@ -213,13 +230,17 @@ function optionFromBody(category, body, existing = {}) {
         active,
         code,
         imagePath: resolvedImagePath,
+        model3DUrl: resolvedModel3DUrl,
         icon: body.icon !== undefined ? cleanString(body.icon).slice(0, 40) : (existing.icon || ''),
         isDefault,
         defaultForInstrumentTypeIds,
         sortOrder,
         translations: translationsFrom(body, name, existing.translations),
         compatibility: compatibility.value || {},
-        attributes: resolvedAttributes,
+        attributes: {
+            ...resolvedAttributes,
+            model3DUrl: resolvedModel3DUrl,
+        },
     };
 }
 
@@ -649,6 +670,7 @@ function createWizardSetupService() {
                 code: allocated.code,
                 active: source.active !== false,
                 imagePath: source.imagePath,
+                model3DUrl: source.model3DUrl || source.attributes?.model3DUrl || '',
                 icon: source.icon,
                 isDefault: false,
                 defaultForInstrumentTypeIds: [],

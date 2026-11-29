@@ -12,6 +12,7 @@ const optionSchema = new mongoose.Schema({
     active: { type: Boolean, required: true },
     code: { type: String, default: '' },
     imagePath: { type: String, default: '' },
+    model3DUrl: { type: String, default: '' },
     icon: { type: String, default: '' },
     isDefault: { type: Boolean, default: false },
     defaultForInstrumentTypeIds: { type: [String], default: undefined },
