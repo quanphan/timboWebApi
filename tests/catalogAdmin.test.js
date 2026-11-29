@@ -611,4 +611,26 @@ test('uploads accept a real image, reject a fake image, and keep the stored path
     assert.equal(fs.existsSync(firstFile), true);
 });
 
+test('uploads accept a binary GLB on the models scope', async () => {
+    const glbBytes = Buffer.concat([
+        Buffer.from('glTF', 'ascii'),
+        Buffer.from([2, 0, 0, 0, 12, 0, 0, 0]),
+    ]);
+    const asImage = await upload(adminToken, glbBytes, 'model/gltf-binary', 'body.glb', 'guitars');
+    assert.equal(asImage.status, 415);
+
+    const fake = await upload(adminToken, Buffer.from('not-a-glb'), 'model/gltf-binary', 'body.glb', 'models');
+    assert.equal(fake.status, 415);
+
+    const ok = await upload(adminToken, glbBytes, 'model/gltf-binary', 'body.glb', 'models');
+    assert.equal(ok.status, 201);
+    assert.match(ok.body.data.path, /^\/uploads\/models\/[a-f0-9]{32}\.glb$/);
+    const stored = path.join(context.uploadsDir, ok.body.data.path.replace(/^\/uploads\//, ''));
+    assert.equal(fs.existsSync(stored), true);
+
+    const octet = await upload(adminToken, glbBytes, 'application/octet-stream', 'neck.glb', 'models');
+    assert.equal(octet.status, 201);
+    assert.match(octet.body.data.path, /^\/uploads\/models\/[a-f0-9]{32}\.glb$/);
+});
+
 });

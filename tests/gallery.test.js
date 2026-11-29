@@ -74,6 +74,7 @@ test('upload MIME types use browser-safe image and video types', () => {
     assert.equal(contentTypeForUpload('photo.jpg'), 'image/jpeg');
     assert.equal(contentTypeForUpload('photo.webp'), 'image/webp');
     assert.equal(contentTypeForUpload('photo.png'), 'image/png');
+    assert.equal(contentTypeForUpload('body.glb'), 'model/gltf-binary');
 });
 
 test('public gallery is empty until a post is published', async () => {

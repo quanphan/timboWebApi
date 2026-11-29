@@ -12,6 +12,16 @@ const ALLOWED_TYPES = {
     'image/gif': '.gif',
 };
 
+const IMAGE_SCOPES = new Set(['', 'guitars', 'categories', 'pages', 'services']);
+const MODEL_SCOPE = 'models';
+const GLB_TYPES = {
+    'model/gltf-binary': '.glb',
+    'application/gltf-binary': '.glb',
+    'application/octet-stream': '.glb',
+};
+const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+const GLB_MAX_BYTES = 50 * 1024 * 1024;
+
 function isHeicBuffer(buffer) {
     if (!buffer || buffer.length < 12) return false;
     if (buffer.subarray(4, 8).toString('ascii') !== 'ftyp') return false;
@@ -38,12 +48,39 @@ function detectImage(buffer) {
     return null;
 }
 
+function detectGlb(buffer) {
+    if (!buffer || buffer.length < 4) return null;
+    if (buffer.subarray(0, 4).toString('ascii') === 'glTF') {
+        return { mime: 'model/gltf-binary', ext: '.glb' };
+    }
+    return null;
+}
+
+function isModelScope(scope) {
+    return scope === MODEL_SCOPE;
+}
+
+function looksLikeGlbFile(file) {
+    const mime = String(file?.mimetype || '').toLowerCase();
+    const name = String(file?.originalname || '').toLowerCase();
+    return Boolean(GLB_TYPES[mime] || name.endsWith('.glb'));
+}
+
 function uploadScope(req) {
     const scope = req.query.scope === undefined ? '' : String(req.query.scope);
-    if (scope !== '' && scope !== 'guitars' && scope !== 'categories' && scope !== 'pages' && scope !== 'services') {
-        return null;
+    if (IMAGE_SCOPES.has(scope) || scope === MODEL_SCOPE) return scope;
+    return null;
+}
+
+function scopeError() {
+    return new ApiError(400, 'BAD_REQUEST', 'Upload scope must be guitars, categories, pages, services, or models.');
+}
+
+function mediaError(scope) {
+    if (isModelScope(scope)) {
+        return new ApiError(415, 'UNSUPPORTED_MEDIA_TYPE', 'Only GLB (glTF Binary) files are allowed.');
     }
-    return scope;
+    return new ApiError(415, 'UNSUPPORTED_MEDIA_TYPE', 'Only JPEG, PNG, WebP, and GIF images are allowed.');
 }
 
 function storageUnavailable() {
@@ -55,7 +92,7 @@ function createUploadMiddleware(config) {
         destination(req, file, callback) {
             const scope = uploadScope(req);
             if (scope === null) {
-                callback(new ApiError(400, 'BAD_REQUEST', 'Upload scope must be guitars, categories, pages, or services.'));
+                callback(scopeError());
                 return;
             }
             const destination = scope ? path.join(config.uploadsDir, scope) : config.uploadsDir;
@@ -67,9 +104,18 @@ function createUploadMiddleware(config) {
             callback(null, destination);
         },
         filename(req, file, callback) {
+            const scope = uploadScope(req);
+            if (isModelScope(scope)) {
+                if (!looksLikeGlbFile(file)) {
+                    callback(mediaError(scope));
+                    return;
+                }
+                callback(null, `${crypto.randomBytes(16).toString('hex')}.glb`);
+                return;
+            }
             const extension = ALLOWED_TYPES[file.mimetype];
             if (!extension) {
-                callback(new ApiError(415, 'UNSUPPORTED_MEDIA_TYPE', 'Only JPEG, PNG, WebP, and GIF images are allowed.'));
+                callback(mediaError(scope));
                 return;
             }
             callback(null, `${crypto.randomBytes(16).toString('hex')}${extension}`);
@@ -77,10 +123,19 @@ function createUploadMiddleware(config) {
     });
     const upload = multer({
         storage,
-        limits: { fileSize: 5 * 1024 * 1024, files: 1 },
+        limits: { fileSize: GLB_MAX_BYTES, files: 1 },
         fileFilter(req, file, callback) {
+            const scope = uploadScope(req);
+            if (isModelScope(scope)) {
+                if (!looksLikeGlbFile(file)) {
+                    callback(mediaError(scope));
+                    return;
+                }
+                callback(null, true);
+                return;
+            }
             if (!ALLOWED_TYPES[file.mimetype]) {
-                callback(new ApiError(415, 'UNSUPPORTED_MEDIA_TYPE', 'Only JPEG, PNG, WebP, and GIF images are allowed.'));
+                callback(mediaError(scope));
                 return;
             }
             callback(null, true);
@@ -88,8 +143,9 @@ function createUploadMiddleware(config) {
     });
 
     return function uploadSingle(req, res, next) {
-        if (uploadScope(req) === null) {
-            next(new ApiError(400, 'BAD_REQUEST', 'Upload scope must be guitars, categories, pages, or services.'));
+        const scope = uploadScope(req);
+        if (scope === null) {
+            next(scopeError());
             return;
         }
         upload.single('file')(req, res, (error) => {
@@ -99,7 +155,10 @@ function createUploadMiddleware(config) {
                     return;
                 }
                 if (error.code === 'LIMIT_FILE_SIZE') {
-                    next(new ApiError(413, 'PAYLOAD_TOO_LARGE', 'Image must be 5 MB or smaller.'));
+                    const message = isModelScope(scope)
+                        ? 'GLB must be 50 MB or smaller.'
+                        : 'Image must be 5 MB or smaller.';
+                    next(new ApiError(413, 'PAYLOAD_TOO_LARGE', message));
                     return;
                 }
                 next(new ApiError(400, 'BAD_REQUEST', 'Upload failed.'));
@@ -109,14 +168,30 @@ function createUploadMiddleware(config) {
                 next();
                 return;
             }
+            if (!isModelScope(scope) && req.file.size > IMAGE_MAX_BYTES) {
+                fs.unlink(req.file.path, () => {
+                    next(new ApiError(413, 'PAYLOAD_TOO_LARGE', 'Image must be 5 MB or smaller.'));
+                });
+                return;
+            }
             fs.readFile(req.file.path, (readError, buffer) => {
-                const detected = !readError && buffer ? detectImage(buffer) : null;
-                const claimed = ALLOWED_TYPES[req.file.mimetype];
-                if (readError || !detected || detected.ext !== claimed) {
-                    fs.unlink(req.file.path, () => {
-                        next(new ApiError(415, 'UNSUPPORTED_MEDIA_TYPE', 'Only JPEG, PNG, WebP, and GIF images are allowed.'));
-                    });
-                    return;
+                if (isModelScope(scope)) {
+                    const detected = !readError && buffer ? detectGlb(buffer) : null;
+                    if (readError || !detected) {
+                        fs.unlink(req.file.path, () => {
+                            next(mediaError(scope));
+                        });
+                        return;
+                    }
+                } else {
+                    const detected = !readError && buffer ? detectImage(buffer) : null;
+                    const claimed = ALLOWED_TYPES[req.file.mimetype];
+                    if (readError || !detected || detected.ext !== claimed) {
+                        fs.unlink(req.file.path, () => {
+                            next(mediaError(scope));
+                        });
+                        return;
+                    }
                 }
                 const relative = path.relative(config.uploadsDir, req.file.path);
                 if (relative.startsWith('..') || path.isAbsolute(relative)) {

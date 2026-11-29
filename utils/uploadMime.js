@@ -6,6 +6,7 @@ const TYPES = {
     '.png': 'image/png',
     '.webp': 'image/webp',
     '.gif': 'image/gif',
+    '.glb': 'model/gltf-binary',
     '.mp4': 'video/mp4',
     '.m4v': 'video/mp4',
     '.mov': 'video/mp4',
