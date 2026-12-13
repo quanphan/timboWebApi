@@ -3,7 +3,7 @@ const ServiceCategory = require('../models/ServiceCategory');
 const ServiceItem = require('../models/ServiceItem');
 const { ApiError } = require('../utils/errors');
 const { sanitizeServiceHtml } = require('../utils/serviceHtml');
-const { readServiceImagePath } = require('../utils/serviceImagePaths');
+const { presentServiceImagePaths, readServiceImagePath, readServiceImagePaths } = require('../utils/serviceImagePaths');
 const {
     collectValueIds,
     presentOptionGroups,
@@ -58,7 +58,8 @@ function presentItem(item) {
             vi: presentLocaleItem(item.translations && item.translations.vi, title),
             en: presentLocaleItem(item.translations && item.translations.en, title),
         },
-        imagePath: item.imagePath || null,
+        imagePath: presentServiceImagePaths(item)[0] || null,
+        imagePaths: presentServiceImagePaths(item),
         price,
         currency: item.currency || null,
         optionGroups,
@@ -291,8 +292,17 @@ function readItemInput(body, { partial = false, existingGroups = [] } = {}) {
         }
         updates.categoryId = body.categoryId;
     }
+    if (body.imagePaths !== undefined) {
+        updates.imagePaths = readServiceImagePaths(body.imagePaths);
+        if (body.imagePath === undefined) {
+            updates.imagePath = updates.imagePaths[0] || null;
+        }
+    }
     if (body.imagePath !== undefined) {
         updates.imagePath = readServiceImagePath(body.imagePath);
+        if (body.imagePaths === undefined) {
+            updates.imagePaths = updates.imagePath ? [updates.imagePath] : [];
+        }
     }
     const isActive = readBoolean(body.isActive, 'isActive', !partial);
     if (isActive !== undefined) updates.isActive = isActive;

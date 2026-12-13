@@ -46,6 +46,7 @@ const serviceItemSchema = new mongoose.Schema({
         en: { type: localeSchema, default: undefined },
     },
     imagePath: { type: String, default: null, maxlength: 240 },
+    imagePaths: { type: [String], default: [] },
     price: { type: Number, default: null, min: 0 },
     currency: { type: String, default: null, maxlength: 8 },
     optionGroups: { type: [optionGroupSchema], default: [] },
