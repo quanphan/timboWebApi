@@ -24,7 +24,41 @@ function presentLocaleItem(value, fallbackTitle) {
     return {
         title: value && value.title ? value.title : fallbackTitle,
         html: value && value.html ? value.html : '',
+        introduction: value && value.introduction ? value.introduction : '',
+        included: value && value.included ? value.included : '',
+        materials: value && value.materials ? value.materials : '',
+        duration: value && value.duration ? value.duration : '',
+        notes: value && value.notes ? value.notes : '',
     };
+}
+
+function presentProcessSteps(steps) {
+    return (Array.isArray(steps) ? steps : []).map((step, index) => ({
+        id: step.id,
+        sortOrder: Number(step.sortOrder) || index,
+        imagePath: step.imagePath || null,
+        translations: {
+            vi: {
+                title: step.translations && step.translations.vi && step.translations.vi.title ? step.translations.vi.title : '',
+                description: step.translations && step.translations.vi && step.translations.vi.description ? step.translations.vi.description : '',
+            },
+            en: {
+                title: step.translations && step.translations.en && step.translations.en.title ? step.translations.en.title : (step.title || ''),
+                description: step.translations && step.translations.en && step.translations.en.description ? step.translations.en.description : (step.description || ''),
+            },
+        },
+    }));
+}
+
+function presentGallery(images) {
+    return (Array.isArray(images) ? images : []).filter((item) => item && item.path).slice(0, 8).map((item, index) => ({
+        path: item.path,
+        sortOrder: Number(item.sortOrder) || index,
+        translations: {
+            vi: { caption: item.translations && item.translations.vi && item.translations.vi.caption ? item.translations.vi.caption : '' },
+            en: { caption: item.translations && item.translations.en && item.translations.en.caption ? item.translations.en.caption : (item.caption || '') },
+        },
+    }));
 }
 
 function presentCategory(category) {
@@ -46,6 +80,47 @@ function presentCategory(category) {
     };
 }
 
+function slugifyTitle(value) {
+    return cleanString(value)
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/đ/gi, 'd')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 80);
+}
+
+async function assertUniqueServiceSlug(slug, { exceptCategoryId, exceptItemId } = {}) {
+    const categoryFilter = { slug };
+    if (exceptCategoryId) categoryFilter._id = { $ne: exceptCategoryId };
+    const category = await ServiceCategory.findOne(categoryFilter).select('_id');
+    if (category) {
+        throw new ApiError(409, 'CONFLICT', 'A service URL with this slug already exists.');
+    }
+    const itemFilter = { slug };
+    if (exceptItemId) itemFilter._id = { $ne: exceptItemId };
+    const item = await ServiceItem.findOne(itemFilter).select('_id');
+    if (item) {
+        throw new ApiError(409, 'CONFLICT', 'A service URL with this slug already exists.');
+    }
+}
+
+async function uniqueItemSlug(base, exceptId) {
+    let slug = base;
+    let n = 2;
+    while (n < 80) {
+        const category = await ServiceCategory.findOne({ slug }).select('_id');
+        const itemFilter = { slug };
+        if (exceptId) itemFilter._id = { $ne: exceptId };
+        const item = await ServiceItem.findOne(itemFilter).select('_id');
+        if (!category && !item) return slug;
+        slug = `${base}-${n}`.slice(0, 80);
+        n += 1;
+    }
+    throw new ApiError(409, 'CONFLICT', 'A service URL with this slug already exists.');
+}
+
 function presentItem(item) {
     const title = item.title;
     const price = item.price == null || Number(item.price) <= 0 ? null : item.price;
@@ -53,6 +128,7 @@ function presentItem(item) {
     return {
         id: String(item._id),
         categoryId: String(item.categoryId),
+        slug: item.slug || null,
         title,
         translations: {
             vi: presentLocaleItem(item.translations && item.translations.vi, title),
@@ -64,6 +140,8 @@ function presentItem(item) {
         currency: item.currency || null,
         optionGroups,
         variantPrices: presentVariantPrices(item.variantPrices, collectValueIds(optionGroups)),
+        processSteps: presentProcessSteps(item.processSteps),
+        gallery: presentGallery(item.gallery),
         isActive: item.isActive !== false,
         sortOrder: item.sortOrder || 0,
         createdAt: item.createdAt || null,
@@ -188,7 +266,86 @@ function readItemLocale(value, field) {
             }]);
         }
     }
-    return { title: title || null, html };
+    const locale = { title: title || null, html };
+    const htmlFields = [['introduction', 20000], ['included', 20000], ['materials', 20000]];
+    for (const [key, max] of htmlFields) {
+        if (value[key] === undefined) continue;
+        const content = sanitizeServiceHtml(value[key] || '');
+        if (content.length > max) {
+            throw new ApiError(422, 'VALIDATION_ERROR', 'Service record is invalid.', [{
+                field: `${field}.${key}`,
+                code: 'TOO_LONG',
+                message: 'HTML content is too long.',
+            }]);
+        }
+        locale[key] = content;
+    }
+    if (value.duration !== undefined) {
+        locale.duration = cleanString(value.duration).slice(0, 200);
+    }
+    if (value.notes !== undefined) {
+        const notes = cleanString(value.notes);
+        if (notes.length > 2000) {
+            throw new ApiError(422, 'VALIDATION_ERROR', 'Service record is invalid.', [{
+                field: `${field}.notes`,
+                code: 'TOO_LONG',
+                message: 'Notes are too long.',
+            }]);
+        }
+        locale.notes = notes;
+    }
+    return locale;
+}
+
+function readProcessSteps(value) {
+    if (value === undefined) return undefined;
+    if (!Array.isArray(value)) {
+        throw new ApiError(422, 'VALIDATION_ERROR', 'Service record is invalid.', [{
+            field: 'processSteps',
+            code: 'INVALID',
+            message: 'Process steps must be an array.',
+        }]);
+    }
+    return value.slice(0, 12).map((step, index) => {
+        const id = cleanString(step && step.id) || `p${index}`;
+        const imagePath = step && step.imagePath ? readServiceImagePath(step.imagePath, 'processSteps.imagePath') : null;
+        const en = step && step.translations && step.translations.en ? step.translations.en : {};
+        const vi = step && step.translations && step.translations.vi ? step.translations.vi : {};
+        return {
+            id,
+            sortOrder: index,
+            imagePath,
+            translations: {
+                en: { title: cleanString(en.title).slice(0, 160), description: cleanString(en.description).slice(0, 2000) },
+                vi: { title: cleanString(vi.title).slice(0, 160), description: cleanString(vi.description).slice(0, 2000) },
+            },
+        };
+    });
+}
+
+function readGallery(value) {
+    if (value === undefined) return undefined;
+    if (!Array.isArray(value)) {
+        throw new ApiError(422, 'VALIDATION_ERROR', 'Service record is invalid.', [{
+            field: 'gallery',
+            code: 'INVALID',
+            message: 'Gallery must be an array.',
+        }]);
+    }
+    return value.slice(0, 8).map((item, index) => {
+        const path = readServiceImagePath(item && item.path, 'gallery.path');
+        if (!path) return null;
+        const en = item.translations && item.translations.en ? item.translations.en : {};
+        const vi = item.translations && item.translations.vi ? item.translations.vi : {};
+        return {
+            path,
+            sortOrder: index,
+            translations: {
+                en: { caption: cleanString(en.caption).slice(0, 240) },
+                vi: { caption: cleanString(vi.caption).slice(0, 240) },
+            },
+        };
+    }).filter(Boolean);
 }
 
 function displayName(translations) {
@@ -292,6 +449,11 @@ function readItemInput(body, { partial = false, existingGroups = [] } = {}) {
         }
         updates.categoryId = body.categoryId;
     }
+    if (!partial || body.slug !== undefined) {
+        if (body.slug !== undefined && body.slug !== null && String(body.slug).trim() !== '') {
+            updates.slug = readSlug(body.slug);
+        }
+    }
     if (body.imagePaths !== undefined) {
         updates.imagePaths = readServiceImagePaths(body.imagePaths);
         if (body.imagePath === undefined) {
@@ -320,6 +482,12 @@ function readItemInput(body, { partial = false, existingGroups = [] } = {}) {
             body.variantPrices === undefined ? [] : body.variantPrices,
             updates.optionGroups !== undefined ? updates.optionGroups : existingGroups,
         );
+    }
+    if (body.processSteps !== undefined) {
+        updates.processSteps = readProcessSteps(body.processSteps);
+    }
+    if (body.gallery !== undefined) {
+        updates.gallery = readGallery(body.gallery);
     }
     if (!partial || body.translations !== undefined) {
         if (!body.translations || typeof body.translations !== 'object' || Array.isArray(body.translations)) {
@@ -350,12 +518,7 @@ function readItemInput(body, { partial = false, existingGroups = [] } = {}) {
 }
 
 async function assertUniqueSlug(slug, exceptId) {
-    const filter = { slug };
-    if (exceptId) filter._id = { $ne: exceptId };
-    const existing = await ServiceCategory.findOne(filter).select('_id');
-    if (existing) {
-        throw new ApiError(409, 'CONFLICT', 'A service category with this slug already exists.');
-    }
+    await assertUniqueServiceSlug(slug, { exceptCategoryId: exceptId });
 }
 
 async function loadCategory(id) {
@@ -398,14 +561,37 @@ function createServiceOfferService() {
 
         async getPublic(slug) {
             const category = await ServiceCategory.findOne({ slug, isActive: { $ne: false } });
-            if (!category || category.linkMode === 'contact') {
+            if (category) {
+                if (category.linkMode === 'contact') {
+                    throw new ApiError(404, 'NOT_FOUND', 'Service category was not found.');
+                }
+                const items = await ServiceItem.find({
+                    categoryId: category._id,
+                    isActive: { $ne: false },
+                }).sort({ sortOrder: 1, title: 1, _id: 1 });
+                return { type: 'category', category: presentCategory(category), items: items.map(presentItem) };
+            }
+            const item = await ServiceItem.findOne({ slug, isActive: { $ne: false } });
+            if (!item) {
                 throw new ApiError(404, 'NOT_FOUND', 'Service category was not found.');
             }
-            const items = await ServiceItem.find({
-                categoryId: category._id,
+            const parent = await ServiceCategory.findById(item.categoryId);
+            if (!parent || parent.isActive === false || parent.linkMode === 'contact') {
+                throw new ApiError(404, 'NOT_FOUND', 'Service category was not found.');
+            }
+            const related = await ServiceItem.find({
+                categoryId: parent._id,
                 isActive: { $ne: false },
-            }).sort({ sortOrder: 1, title: 1, _id: 1 });
-            return { category: presentCategory(category), items: items.map(presentItem) };
+                _id: { $ne: item._id },
+                slug: { $nin: [null, ''] },
+            }).sort({ sortOrder: 1, title: 1, _id: 1 }).limit(6);
+            return {
+                type: 'item',
+                category: presentCategory(parent),
+                item: presentItem(item),
+                items: [],
+                related: related.map(presentItem),
+            };
         },
 
         async listCategories() {
@@ -507,6 +693,12 @@ function createServiceOfferService() {
                 const last = await ServiceItem.findOne({ categoryId: category._id }).sort({ sortOrder: -1 }).select('sortOrder');
                 input.sortOrder = last ? (last.sortOrder || 0) + 1 : 0;
             }
+            if (input.slug) {
+                await assertUniqueServiceSlug(input.slug);
+            } else {
+                const generated = slugifyTitle(input.title) || `service-${String(category._id).slice(-6)}`;
+                input.slug = await uniqueItemSlug(generated);
+            }
             const item = await ServiceItem.create(input);
             return presentItem(item);
         },
@@ -526,6 +718,9 @@ function createServiceOfferService() {
                         message: 'Items can only belong to Details categories.',
                     }]);
                 }
+            }
+            if (input.slug) {
+                await assertUniqueServiceSlug(input.slug, { exceptItemId: item._id });
             }
             if (input.translations) {
                 item.translations = mergeTranslations(item.translations, input.translations);

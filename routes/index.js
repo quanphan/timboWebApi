@@ -31,6 +31,8 @@ const { createGalleryUploadMiddleware } = require('../services/galleryUploadServ
 const { createCustomBuildUploadMiddleware, createUploadMiddleware } = require('../services/uploadService');
 const { createCatalogTermService } = require('../services/catalogTermService');
 const { sendData } = require('../utils/http');
+const { createSitemapService } = require('../services/sitemapService');
+const { createSitemapController } = require('../controllers/sitemapController');
 
 function createApiRouter(config) {
     const router = express.Router();
@@ -64,6 +66,9 @@ function createApiRouter(config) {
     const services = createServiceOfferController(createServiceOfferService());
     const serviceCart = createServiceCartController(config);
     const footerLinks = createFooterQuickLinkController(createFooterQuickLinkService());
+    const sitemap = createSitemapController(createSitemapService(), config);
+
+    router.get('/sitemap.xml', sitemap.getSitemap);
 
     router.get('/health', (req, res) => {
         const ready = mongoose.connection.readyState === 1;

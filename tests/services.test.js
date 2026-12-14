@@ -157,6 +157,7 @@ test('admin CRUD, public active-only listing, contact categories, and uploads', 
     });
     assert.equal(setup.status, 201);
     assert.equal(setup.body.data.price, 120);
+    assert.equal(setup.body.data.slug, 'full-setup');
     assert.equal(setup.body.data.translations.en.html.includes('script'), false);
 
     const noPrice = await request(context.baseUrl, '/api/admin/services/items', {
@@ -190,9 +191,19 @@ test('admin CRUD, public active-only listing, contact categories, and uploads', 
 
     const publicRepair = await request(context.baseUrl, '/api/services/guitar-repair');
     assert.equal(publicRepair.status, 200);
+    assert.equal(publicRepair.body.data.type, 'category');
     assert.equal(publicRepair.body.data.items.length, 1);
     assert.equal(publicRepair.body.data.items[0].title, 'Full setup');
     assert.equal(publicRepair.body.data.items[0].price, 120);
+
+    const publicItem = await request(context.baseUrl, '/api/services/full-setup');
+    assert.equal(publicItem.status, 200);
+    assert.equal(publicItem.body.data.type, 'item');
+    assert.equal(publicItem.body.data.item.title, 'Full setup');
+    assert.equal(publicItem.body.data.item.slug, 'full-setup');
+    assert.equal(Array.isArray(publicItem.body.data.item.processSteps), true);
+    assert.equal(Array.isArray(publicItem.body.data.item.gallery), true);
+    assert.equal(Array.isArray(publicItem.body.data.related), true);
 
     const publicTools = await request(context.baseUrl, '/api/services/tools-equipment');
     assert.equal(publicTools.status, 200);
