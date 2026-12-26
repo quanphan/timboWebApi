@@ -3,13 +3,14 @@ const { ApiError } = require('../utils/errors');
 const { pageMeta } = require('../utils/http');
 const { parsePagination } = require('../utils/pagination');
 const {
-    clientIp,
     countryName,
     deviceTypeFromUserAgent,
+    displayCountryCode,
     hashVisitorId,
     isBotUserAgent,
     normalizeCountryCode,
     normalizePagePath,
+    unresolvedCountryClause,
     validVisitorId,
 } = require('../utils/analyticsClient');
 const { resolveCountry } = require('./geoLocation');
@@ -96,7 +97,11 @@ function matchFilter(query, range, { includeCountry = true } = {}) {
         if (!code && String(query.country).toUpperCase() !== 'UNKNOWN' && String(query.country).toUpperCase() !== 'ZZ') {
             throw new ApiError(422, 'VALIDATION_ERROR', 'Country is invalid.');
         }
-        filter.countryCode = code || 'ZZ';
+        if (!code) {
+            Object.assign(filter, unresolvedCountryClause());
+        } else {
+            filter.countryCode = code;
+        }
     }
     if (query.path) {
         const path = normalizePagePath(query.path);
@@ -124,9 +129,14 @@ function createAnalyticsService(config) {
                 visitedAt: { $gte: new Date(Date.now() - DEDUPE_MS) },
             }).select('_id').lean();
             if (recent) return { recorded: false };
-            const countryCode = await resolveCountry(req, clientIp(req), config);
+            let countryCode = null;
+            try {
+                countryCode = await resolveCountry(req, config);
+            } catch {
+                countryCode = null;
+            }
             await PageView.create({
-                countryCode,
+                countryCode: countryCode || null,
                 pagePath,
                 visitorHash,
                 visitedAt: new Date(),
@@ -153,7 +163,7 @@ function createAnalyticsService(config) {
             return {
                 pageViews,
                 uniqueVisitors: visitors.length,
-                countries: countries.length,
+                countries: new Set(countries.map((code) => displayCountryCode(code))).size,
                 viewsToday,
                 from: range.fromText,
                 to: range.toText,
@@ -180,20 +190,34 @@ function createAnalyticsService(config) {
                         _id: 0,
                         countryCode: '$_id',
                         pageViews: 1,
-                        visitors: { $size: '$visitors' },
+                        visitors: 1,
                     },
                 },
-                { $sort: { [sortKey]: direction, countryCode: 1 } },
             ]);
-            const totalPageViews = grouped.reduce((sum, row) => sum + row.pageViews, 0);
+            const merged = new Map();
+            for (const row of grouped) {
+                const countryCode = displayCountryCode(row.countryCode);
+                const current = merged.get(countryCode) || { countryCode, pageViews: 0, visitors: new Set() };
+                current.pageViews += row.pageViews;
+                for (const visitor of row.visitors || []) current.visitors.add(visitor);
+                merged.set(countryCode, current);
+            }
+            const totalPageViews = [...merged.values()].reduce((sum, row) => sum + row.pageViews, 0);
             const totalVisitors = await PageView.distinct('visitorHash', filter);
-            const rows = grouped.map((row) => ({
-                countryCode: row.countryCode,
-                countryName: countryName(row.countryCode),
-                visitors: row.visitors,
-                pageViews: row.pageViews,
-                percentage: totalPageViews ? Math.round((row.pageViews / totalPageViews) * 1000) / 10 : 0,
-            }));
+            const rows = [...merged.values()]
+                .map((row) => ({
+                    countryCode: row.countryCode,
+                    countryName: countryName(row.countryCode),
+                    visitors: row.visitors.size,
+                    pageViews: row.pageViews,
+                    percentage: totalPageViews ? Math.round((row.pageViews / totalPageViews) * 1000) / 10 : 0,
+                }))
+                .sort((left, right) => {
+                    const delta = direction === 1
+                        ? left[sortKey] - right[sortKey]
+                        : right[sortKey] - left[sortKey];
+                    return delta || left.countryCode.localeCompare(right.countryCode);
+                });
             return {
                 items: rows.slice(skip, skip + limit),
                 totals: {
@@ -264,8 +288,9 @@ function createAnalyticsService(config) {
             const range = parseRange(query, config);
             const filter = matchFilter(query, range, { includeCountry: false });
             const codes = await PageView.distinct('countryCode', filter);
+            const unique = [...new Set(codes.map((code) => displayCountryCode(code)))];
             return {
-                items: codes
+                items: unique
                     .map((code) => ({ countryCode: code, countryName: countryName(code) }))
                     .sort((a, b) => a.countryName.localeCompare(b.countryName)),
             };

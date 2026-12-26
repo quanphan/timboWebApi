@@ -129,6 +129,8 @@ function getConfig(env = process.env) {
         analyticsCountryHeader: String(env.ANALYTICS_COUNTRY_HEADER || '').trim().toLowerCase(),
         analyticsTimeZone: String(env.ANALYTICS_TIMEZONE || 'Asia/Ho_Chi_Minh').trim() || 'Asia/Ho_Chi_Minh',
         analyticsVisitorSecret: String(env.ANALYTICS_VISITOR_SECRET || jwtSecret || '').trim(),
+        analyticsIpapiKey: String(env.ANALYTICS_IPAPI_KEY || '').trim(),
+        analyticsGeoTimeoutMs: 2500,
     };
 }
 

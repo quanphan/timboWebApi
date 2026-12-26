@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const ipaddr = require('ipaddr.js');
 
 const BOT_PATTERN = /bot|crawler|spider|crawling|preview|slurp|facebookexternalhit|pingdom|uptimerobot|healthcheck|health-check|kube-probe|railway|render-health|monitor|headless|phantom|selenium|puppeteer|playwright|lighthouse|pagespeed|gtmetrix|statuscake|site24x7|ahrefs|semrush|mj12bot|dotbot|petalbot|bytespider|gptbot|claudebot|applebot|bingpreview|yandex|baiduspider|duckduckbot/i;
 
@@ -8,22 +9,59 @@ const ASSET_PATH = /\.(?:js|css|map|png|jpe?g|webp|gif|svg|ico|woff2?|ttf|glb|gl
 function normalizeIp(value) {
     const raw = String(value || '').trim();
     if (!raw) return '';
-    if (raw.startsWith('::ffff:')) return raw.slice(7);
-    return raw;
+    const unbracketed = raw.startsWith('[') && raw.endsWith(']') ? raw.slice(1, -1) : raw;
+    if (unbracketed.toLowerCase().startsWith('::ffff:')) return unbracketed.slice(7);
+    return unbracketed;
+}
+
+function parseIp(value) {
+    const raw = normalizeIp(value);
+    if (!raw || raw.includes(',') || !ipaddr.isValid(raw)) return null;
+    let addr = ipaddr.parse(raw);
+    if (addr.kind() === 'ipv6' && addr.isIPv4MappedAddress()) {
+        addr = addr.toIPv4Address();
+    }
+    return addr;
+}
+
+function canonicalIp(value) {
+    const addr = parseIp(value);
+    return addr ? addr.toString() : '';
+}
+
+function isPublicIp(value) {
+    const addr = parseIp(value);
+    return Boolean(addr && addr.range() === 'unicast');
 }
 
 function isPrivateIp(ip) {
-    const value = normalizeIp(ip);
-    if (!value) return true;
-    if (value === '::1' || value === '127.0.0.1') return true;
-    if (value.startsWith('10.') || value.startsWith('192.168.') || value.startsWith('127.')) return true;
-    if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(value)) return true;
-    if (value.startsWith('fc') || value.startsWith('fd') || value.startsWith('fe80:')) return true;
-    return false;
+    return !isPublicIp(ip);
+}
+
+function requestHost(req) {
+    return String(req?.headers?.host || '').split(':')[0].trim().toLowerCase();
+}
+
+function isRailwayPrivateHost(req) {
+    const host = requestHost(req);
+    return host === 'railway.internal' || host.endsWith('.railway.internal');
+}
+
+function isRailwayPublicEdge(req) {
+    const edge = String(req?.headers?.['x-railway-edge'] || '').trim();
+    return Boolean(edge) && !isRailwayPrivateHost(req);
+}
+
+function visitorIp(req) {
+    if (!isRailwayPublicEdge(req)) return '';
+    const forwarded = req?.headers?.['x-real-ip'];
+    if (typeof forwarded !== 'string') return '';
+    const ip = canonicalIp(forwarded);
+    return isPublicIp(ip) ? ip : '';
 }
 
 function clientIp(req) {
-    return normalizeIp(req.ip || req.socket?.remoteAddress || '');
+    return visitorIp(req);
 }
 
 function isBotUserAgent(userAgent) {
@@ -60,12 +98,17 @@ function hashVisitorId(visitorId, secret) {
     return crypto.createHmac('sha256', String(secret || 'analytics')).update(String(visitorId)).digest('hex');
 }
 
+function displayCountryCode(value) {
+    return normalizeCountryCode(value) || 'ZZ';
+}
+
 function countryName(code) {
-    if (!code || code === 'ZZ') return 'Unknown';
+    const display = displayCountryCode(code);
+    if (display === 'ZZ') return 'Unknown';
     try {
-        return new Intl.DisplayNames(['en'], { type: 'region' }).of(code) || code;
+        return new Intl.DisplayNames(['en'], { type: 'region' }).of(display) || display;
     } catch {
-        return code;
+        return display;
     }
 }
 
@@ -75,15 +118,32 @@ function normalizeCountryCode(value) {
     return code;
 }
 
+function unresolvedCountryClause() {
+    return {
+        $or: [
+            { countryCode: null },
+            { countryCode: { $exists: false } },
+            { countryCode: '' },
+            { countryCode: 'ZZ' },
+        ],
+    };
+}
+
 module.exports = {
+    canonicalIp,
     clientIp,
     countryName,
     deviceTypeFromUserAgent,
+    displayCountryCode,
     hashVisitorId,
     isBotUserAgent,
     isPrivateIp,
+    isPublicIp,
+    isRailwayPublicEdge,
     normalizeCountryCode,
     normalizeIp,
     normalizePagePath,
+    unresolvedCountryClause,
     validVisitorId,
+    visitorIp,
 };

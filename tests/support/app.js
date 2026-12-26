@@ -33,7 +33,7 @@ function testConfig(uploadsDir) {
     };
 }
 
-async function startTestApp() {
+async function startTestApp(overrides = {}) {
     const mongod = await MongoMemoryServer.create();
     const uri = mongod.getUri();
     if (uri.includes('timbowebdata')) {
@@ -44,7 +44,9 @@ async function startTestApp() {
         throw new Error('Refusing to use the timbowebdata database in tests.');
     }
     const uploadsDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'phanquan-uploads-'));
-    const app = createApp({ config: testConfig(uploadsDir) });
+    const config = { ...testConfig(uploadsDir), ...overrides };
+    if (overrides.analyticsLookupCountry === null) delete config.analyticsLookupCountry;
+    const app = createApp({ config });
     const server = app.listen(0, '127.0.0.1');
     await new Promise((resolve) => server.once('listening', resolve));
     return {

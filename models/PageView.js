@@ -1,7 +1,7 @@
 const mongoose = require('mongoose');
 
 const pageViewSchema = new mongoose.Schema({
-    countryCode: { type: String, required: true, uppercase: true, trim: true, maxlength: 2, default: 'ZZ' },
+    countryCode: { type: String, uppercase: true, trim: true, maxlength: 2, default: null },
     pagePath: { type: String, required: true, trim: true, maxlength: 300 },
     visitorHash: { type: String, required: true, trim: true, maxlength: 64 },
     visitedAt: { type: Date, required: true, default: Date.now },
