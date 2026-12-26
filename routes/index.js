@@ -7,7 +7,7 @@ const { createCustomBuildController } = require('../controllers/customBuildContr
 const { createWizardSetupController } = require('../controllers/wizardSetupController');
 const { createAuthenticate, createOptionalAuthenticate, requireAdmin, requirePermission } = require('../middleware/authenticate');
 const { requireJson } = require('../middleware/requireJson');
-const { createSensitiveLimiter } = require('../middleware/rateLimit');
+const { createSensitiveLimiter, createAnalyticsLimiter } = require('../middleware/rateLimit');
 const { createAuthService } = require('../services/authService');
 const { createAccountService } = require('../services/accountService');
 const { createProductService } = require('../services/productService');
@@ -33,12 +33,15 @@ const { createCatalogTermService } = require('../services/catalogTermService');
 const { sendData } = require('../utils/http');
 const { createSitemapService } = require('../services/sitemapService');
 const { createSitemapController } = require('../controllers/sitemapController');
+const { createAnalyticsController } = require('../controllers/analyticsController');
+const { createAnalyticsService } = require('../services/analyticsService');
 
 function createApiRouter(config) {
     const router = express.Router();
     const authenticate = createAuthenticate(config);
     const optionalAuthenticate = createOptionalAuthenticate(config);
     const limitSensitive = createSensitiveLimiter(config);
+    const limitAnalytics = createAnalyticsLimiter(config);
     const auth = createAuthController(createAuthService(config), createAccountService());
     const catalog = createCatalogController({
         productService: createProductService(),
@@ -67,8 +70,15 @@ function createApiRouter(config) {
     const serviceCart = createServiceCartController(config);
     const footerLinks = createFooterQuickLinkController(createFooterQuickLinkService());
     const sitemap = createSitemapController(createSitemapService(), config);
+    const analytics = createAnalyticsController(createAnalyticsService(config));
 
     router.get('/sitemap.xml', sitemap.getSitemap);
+    router.post('/analytics/track', limitAnalytics, requireJson, analytics.track);
+    router.get('/admin/analytics/overview', authenticate, requirePermission('analytics.read'), analytics.overview);
+    router.get('/admin/analytics/countries', authenticate, requirePermission('analytics.read'), analytics.countries);
+    router.get('/admin/analytics/timeline', authenticate, requirePermission('analytics.read'), analytics.timeline);
+    router.get('/admin/analytics/top-pages', authenticate, requirePermission('analytics.read'), analytics.topPages);
+    router.get('/admin/analytics/country-options', authenticate, requirePermission('analytics.read'), analytics.countryOptions);
 
     router.get('/health', (req, res) => {
         const ready = mongoose.connection.readyState === 1;

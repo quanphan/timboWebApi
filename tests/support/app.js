@@ -24,6 +24,12 @@ function testConfig(uploadsDir) {
         galleryVideoMaxBytes: 50 * 1024 * 1024,
         rateLimitEnabled: false,
         googleClientId: 'test-google-client-id',
+        analyticsEnabled: true,
+        analyticsGeoProvider: 'none',
+        analyticsCountryHeader: '',
+        analyticsTimeZone: 'Asia/Ho_Chi_Minh',
+        analyticsVisitorSecret: 'test-analytics-secret',
+        analyticsLookupCountry: async () => 'VN',
     };
 }
 

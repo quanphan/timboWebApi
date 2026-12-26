@@ -38,6 +38,10 @@ const PERMISSION_GROUPS = [
         keys: ['services.read', 'services.create', 'services.update', 'services.delete'],
     },
     {
+        id: 'analytics',
+        keys: ['analytics.read'],
+    },
+    {
         id: 'uploads',
         keys: ['uploads.upload', 'uploads.delete'],
     },
@@ -120,6 +124,7 @@ const LEGACY_ADMIN_IMPLICIT = [
     'pages.read',
     'pages.update',
     'pages.publish',
+    'analytics.read',
 ];
 
 const ADMIN_ASSIGNABLE = PERMISSIONS.filter((permission) => !SUPERADMIN_ONLY.includes(permission));
@@ -160,6 +165,7 @@ const DEFAULT_ADMIN_PERMISSIONS = ADMIN_ASSIGNABLE.filter((permission) => (
     || permission.startsWith('pages.')
     || permission.startsWith('services.')
     || permission.startsWith('customBuild.')
+    || permission.startsWith('analytics.')
 ));
 
 const ROLE_PRESETS = {

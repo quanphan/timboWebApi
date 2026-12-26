@@ -124,6 +124,11 @@ function getConfig(env = process.env) {
         publicBaseUrl: normalizePublicBaseUrl(env.PUBLIC_BASE_URL),
         frontendBaseUrl: normalizePublicBaseUrl(env.FRONTEND_BASE_URL)
             || (nodeEnv === 'production' ? PRODUCTION_FRONTEND_ORIGIN : ''),
+        analyticsEnabled: env.ANALYTICS_ENABLED !== 'false' && env.ANALYTICS_ENABLED !== '0',
+        analyticsGeoProvider: String(env.ANALYTICS_GEO_PROVIDER || 'ipapi').trim().toLowerCase(),
+        analyticsCountryHeader: String(env.ANALYTICS_COUNTRY_HEADER || '').trim().toLowerCase(),
+        analyticsTimeZone: String(env.ANALYTICS_TIMEZONE || 'Asia/Ho_Chi_Minh').trim() || 'Asia/Ho_Chi_Minh',
+        analyticsVisitorSecret: String(env.ANALYTICS_VISITOR_SECRET || jwtSecret || '').trim(),
     };
 }
 
